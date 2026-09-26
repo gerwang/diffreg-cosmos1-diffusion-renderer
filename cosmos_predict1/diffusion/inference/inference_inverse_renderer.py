@@ -28,7 +28,7 @@ from cosmos_predict1.utils import distributed, log, misc
 from cosmos_predict1.utils.io import save_video, save_image_or_video
 from cosmos_predict1.diffusion.inference.variable_batch_sampler import VariableBatchSampler
 
-torch.enable_grad(False)
+torch.set_grad_enabled(False)
 
 
 def str2bool(v):
@@ -47,6 +47,10 @@ def parse_arguments() -> argparse.Namespace:
         description="Text to world generation demo script")
     # Add common arguments
     add_common_arguments(parser)
+    parser.add_argument("--sequential_cpu_offload", action="store_true",
+                        help="Execute DiT blocks on CUDA one at a time; retain original model/resolution")
+    parser.add_argument("--mmap_cpu_offload", action="store_true",
+                        help="Keep original weights file-backed on CPU; requires less committed host memory")
 
     # Add Diffusion Renderer specific arguments
     parser.add_argument(
@@ -181,6 +185,20 @@ def demo(args: argparse.Namespace):
     Args:
         args: Command line arguments
     """
+    from cosmos_predict1.utils.native_inference import NATIVE_INFERENCE, require_single_gpu
+    if args.mmap_cpu_offload:
+        if not NATIVE_INFERENCE:
+            raise ValueError("Set COSMOS_NATIVE_INFERENCE=1 to use memory-mapped CPU offload")
+        os.environ["COSMOS_MMAP_CPU_OFFLOAD"] = "1"
+    if args.sequential_cpu_offload:
+        if not NATIVE_INFERENCE:
+            raise ValueError("Set COSMOS_NATIVE_INFERENCE=1 to use sequential CPU offload")
+        os.environ["COSMOS_SEQUENTIAL_CPU_OFFLOAD"] = "1"
+    if NATIVE_INFERENCE:
+        require_single_gpu()
+        if args.num_gpus != 1:
+            raise ValueError("Native Cosmos inverse rendering requires --num_gpus 1")
+        log.info("Native single-GPU inference: PyTorch SDPA/RMSNorm/RoPE, original Cosmos checkpoint")
     misc.set_random_seed(args.seed)
 
     # Initialize renderer pipeline

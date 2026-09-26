@@ -17,11 +17,15 @@ from typing import List, Optional
 
 import numpy as np
 import torch
-import transformer_engine as te
 from einops import rearrange
 from torch import nn
 from torch.utils.checkpoint import checkpoint
-from transformer_engine.pytorch.attention import DotProductAttention, apply_rotary_pos_emb
+from cosmos_predict1.utils.native_inference import NATIVE_INFERENCE
+if NATIVE_INFERENCE:
+    from cosmos_predict1.diffusion.module.native_ops import RMSNorm, apply_rotary_pos_emb
+else:
+    import transformer_engine as te
+    from transformer_engine.pytorch.attention import DotProductAttention, apply_rotary_pos_emb
 
 # ---------------------- Feed Forward Network -----------------------
 
@@ -128,6 +132,8 @@ def get_normalization(name: str, channels: int):
     if name == "I":
         return nn.Identity()
     elif name == "R":
+        if NATIVE_INFERENCE:
+            return RMSNorm(channels, eps=1e-6)
         return te.pytorch.RMSNorm(channels, eps=1e-6)
     else:
         raise ValueError(f"Normalization {name} not found")
@@ -201,7 +207,7 @@ class Attention(nn.Module):
         else:
             raise ValueError(f"Normalization mode {self.qkv_norm_mode} not found, only support 'per_head'")
 
-        self.backend = backend
+        self.backend = "torch" if NATIVE_INFERENCE else backend
         self.tp_size = 1  # TP is not included in this Attention implementation.
 
         self.to_q = nn.Sequential(
@@ -288,11 +294,13 @@ class Attention(nn.Module):
             out = self.attn_op(q, k, v, core_attention_bias_type="no_bias", core_attention_bias=None)  # [B, Mq, H, V]
             return self.to_out(out)
         elif self.backend == "torch":
-            q = rearrange(q, "s b h d -> b h s d")
-            k = rearrange(k, "s b h d -> b h s d")
-            v = rearrange(v, "s b h d -> b h s d")
+            layout = " ".join(self.qkv_format)
+            q = rearrange(q, f"{layout} -> b h s d")
+            k = rearrange(k, f"{layout} -> b h s d")
+            v = rearrange(v, f"{layout} -> b h s d")
             out = self.attn_op(q, k, v)  # [B, Mq, H, V]
-            return self.to_out(rearrange(out, " b h s d -> s b (h d)"))
+            output_layout = "s b (h d)" if self.qkv_format == "sbhd" else "b s (h d)"
+            return self.to_out(rearrange(out, f"b h s d -> {output_layout}"))
         else:
             raise ValueError(f"Backend {self.backend} not found")
 

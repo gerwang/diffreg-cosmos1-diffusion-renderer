@@ -41,7 +41,7 @@ if dist.is_available():
 
 
 try:
-    from megatron.core import parallel_state
+    from cosmos_predict1.utils.native_inference import parallel_state
 except ImportError:
     print("Megatron-core is not installed.")
 

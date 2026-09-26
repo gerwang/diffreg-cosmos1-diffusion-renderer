@@ -20,7 +20,17 @@ from typing import Any, Dict, Optional, Type, TypeVar, Union
 
 import attrs
 import torch
-from megatron.core import ModelParallelConfig
+from cosmos_predict1.utils.native_inference import NATIVE_INFERENCE
+if NATIVE_INFERENCE:
+    @attrs.define(slots=False)
+    class ModelParallelConfig:
+        """Inference configuration only; distributed training is not supported."""
+        tensor_model_parallel_size: int = 1
+        pipeline_model_parallel_size: int = 1
+        context_parallel_size: int = 1
+        sequence_parallel: bool = False
+else:
+    from megatron.core import ModelParallelConfig
 
 from cosmos_predict1.utils import callback
 from cosmos_predict1.utils.lazy_config import LazyCall as L
@@ -248,7 +258,12 @@ class CheckpointConfig:
 @make_freezable
 @attrs.define(slots=False)
 class TrainerConfig:
-    from cosmos_predict1.utils.trainer import Trainer
+    if NATIVE_INFERENCE:
+        class Trainer:
+            def __init__(self, *args, **kwargs):
+                raise RuntimeError("Training is unavailable in native single-GPU inference mode")
+    else:
+        from cosmos_predict1.utils.trainer import Trainer
 
     type: Type[Trainer] = Trainer
     # Set the callback class.

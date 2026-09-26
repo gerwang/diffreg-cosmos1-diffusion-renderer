@@ -13,9 +13,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from __future__ import annotations
+
 import argparse
 import importlib
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from typing import List, NamedTuple, Optional, Tuple
 
 import einops
@@ -26,9 +28,11 @@ import torch
 import torchvision.transforms.functional as transforms_F
 
 from cosmos_predict1.diffusion.model.model_t2w import DiffusionT2WModel
-from cosmos_predict1.diffusion.model.model_v2w import DiffusionV2WModel
-from cosmos_predict1.diffusion.model.model_v2w_action import DiffusionActionV2WModel
-from cosmos_predict1.diffusion.model.model_v2w_multiview import DiffusionMultiviewV2WModel
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from cosmos_predict1.diffusion.model.model_v2w import DiffusionV2WModel
+    from cosmos_predict1.diffusion.model.model_v2w_action import DiffusionActionV2WModel
+    from cosmos_predict1.diffusion.model.model_v2w_multiview import DiffusionMultiviewV2WModel
 from cosmos_predict1.utils import log
 from cosmos_predict1.utils.config_helper import get_config_module, override
 from cosmos_predict1.utils.io import load_from_fileobj
@@ -209,7 +213,7 @@ class _IncompatibleKeys(
     pass
 
 
-def non_strict_load_model(model: torch.nn.Module, checkpoint_state_dict: dict) -> _IncompatibleKeys:
+def non_strict_load_model(model: torch.nn.Module, checkpoint_state_dict: dict, assign=False) -> _IncompatibleKeys:
     """Load a model checkpoint with non-strict matching, handling shape mismatches.
 
     Args:
@@ -276,7 +280,7 @@ def non_strict_load_model(model: torch.nn.Module, checkpoint_state_dict: dict) -
 
                 incorrect_shapes.append((k, shape_checkpoint, shape_model))
                 checkpoint_state_dict.pop(k)
-    incompatible = model.load_state_dict(checkpoint_state_dict, strict=False)
+    incompatible = model.load_state_dict(checkpoint_state_dict, strict=False, **({"assign": True} if assign else {}))
     # Remove keys with "_extra_state" suffix, which are non-parameter items introduced by TransformerEngine for FP8 handling
     missing_keys = [k for k in incompatible.missing_keys if "_extra_state" not in k]
     unexpected_keys = [k for k in incompatible.unexpected_keys if "_extra_state" not in k]
@@ -320,11 +324,25 @@ def load_model_by_config(
 
 
 def load_network_model(model: DiffusionT2WModel, ckpt_path: str):
-    with skip_init_linear():
-        model.set_up_model()
+    from cosmos_predict1.utils.native_inference import sequential_cpu_offload_enabled, mmap_cpu_offload_enabled
+    offload = sequential_cpu_offload_enabled()
+    mapped = mmap_cpu_offload_enabled()
+    if offload:
+        log.info("Sequential CPU offload: loading the original network on CPU; each DiT block runs on CUDA")
+    previous_dtype = torch.get_default_dtype()
     try:
-        net_state_dict = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+        if offload and not mapped:
+            torch.set_default_dtype(model.precision)
+        from cosmos_predict1.diffusion.module.sequential_offload import empty_linear_weights
+        with skip_init_linear(), (empty_linear_weights() if mapped else nullcontext()):
+            model.set_up_model()
+    finally:
+        torch.set_default_dtype(previous_dtype)
+    try:
+        net_state_dict = torch.load(ckpt_path, map_location="cpu", weights_only=True, mmap=offload)
     except Exception:
+        if mapped:
+            raise RuntimeError("Mapped offload requires the original ZIP-format weights-only checkpoint; refusing a full host-memory load")
         # Posttrained models can be loaded with weights_only=False
         net_state_dict = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     if "model" in net_state_dict:
@@ -338,14 +356,29 @@ def load_network_model(model: DiffusionT2WModel, ckpt_path: str):
         else:
             net_state_dict = model_state_dict
 
-    log.debug(non_strict_load_model(model.model, net_state_dict))
-    model.cuda()
+    incompatible = non_strict_load_model(model.model, net_state_dict, assign=mapped)
+    from cosmos_predict1.utils.native_inference import NATIVE_INFERENCE
+    if NATIVE_INFERENCE and any(incompatible):
+        raise RuntimeError(f"Native inference requires a complete original checkpoint: {incompatible}")
+    log.debug(incompatible)
+    if mapped:
+        from cosmos_predict1.diffusion.module.sequential_offload import install_mmap_block_offload
+        install_mmap_block_offload(model)
+    elif offload:
+        from cosmos_predict1.diffusion.module.sequential_offload import install_block_offload
+        install_block_offload(model)
+    else:
+        model.cuda()
 
 
 def load_tokenizer_model(model: DiffusionT2WModel, tokenizer_dir: str):
     with skip_init_linear():
         model.set_up_tokenizer(tokenizer_dir)
-    model.cuda()
+    from cosmos_predict1.utils.native_inference import sequential_cpu_offload_enabled
+    if sequential_cpu_offload_enabled():
+        model.tokenizer.cuda()
+    else:
+        model.cuda()
 
 
 def prepare_data_batch(

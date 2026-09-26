@@ -17,7 +17,7 @@ from typing import Callable, Dict, Tuple, Union, Optional
 
 import numpy as np
 import torch
-from megatron.core import parallel_state
+from cosmos_predict1.utils.native_inference import parallel_state
 from torch import Tensor
 
 from cosmos_predict1.diffusion.conditioner import VideoDiffusionRendererCondition
@@ -139,7 +139,15 @@ class DiffusionRendererModel(DiffusionT2WModel):
 
         self.scheduler.set_timesteps(num_steps)
 
-        xt = torch.randn(size=(n_sample,) + tuple(state_shape)) * self.scheduler.init_noise_sigma
+        from cosmos_predict1.utils.native_inference import NATIVE_INFERENCE
+        if NATIVE_INFERENCE:
+            # Weight construction/offload must not change the requested sample.
+            # The legacy path ignored `seed` here and consumed the global RNG.
+            generator = torch.Generator(device="cpu").manual_seed(seed)
+            xt = torch.randn(size=(n_sample,) + tuple(state_shape), generator=generator)
+            xt = xt * self.scheduler.init_noise_sigma
+        else:
+            xt = torch.randn(size=(n_sample,) + tuple(state_shape)) * self.scheduler.init_noise_sigma
         latent_overlap_n_frames = 3
         for i in range(1, xt.shape[0]):
             xt[i, :, 1:latent_overlap_n_frames] = xt[i - 1, :, -latent_overlap_n_frames + 1:]

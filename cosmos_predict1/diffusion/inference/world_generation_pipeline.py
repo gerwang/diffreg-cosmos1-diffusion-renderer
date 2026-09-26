@@ -22,7 +22,7 @@ import einops
 import imageio
 import numpy as np
 import torch
-from megatron.core import parallel_state
+from cosmos_predict1.utils.native_inference import parallel_state
 from torchvision.transforms import Compose
 
 from cosmos_predict1.diffusion.inference.inference_utils import (
@@ -39,27 +39,6 @@ from cosmos_predict1.diffusion.inference.inference_utils import (
     read_video_or_image_into_frames_BCTHW,
 )
 from cosmos_predict1.diffusion.model.model_t2w import DiffusionT2WModel
-from cosmos_predict1.diffusion.model.model_t2w_multiview import DiffusionMultiviewT2WModel
-from cosmos_predict1.diffusion.model.model_v2w import DiffusionV2WModel
-from cosmos_predict1.diffusion.model.model_v2w_action import DiffusionActionV2WModel
-from cosmos_predict1.diffusion.model.model_v2w_multiview import DiffusionMultiviewV2WModel
-from cosmos_predict1.diffusion.model.model_view_extend_multiview import DiffusionMultiviewViewExtendModel
-from cosmos_predict1.diffusion.model.model_world_interpolator import DiffusionWorldInterpolatorWModel
-from cosmos_predict1.diffusion.prompt_upsampler.text2world_prompt_upsampler_inference import (
-    create_prompt_upsampler,
-    run_chat_completion,
-)
-from cosmos_predict1.diffusion.prompt_upsampler.video2world_prompt_upsampler_inference import (
-    create_vlm_prompt_upsampler,
-    prepare_dialog,
-)
-from cosmos_predict1.diffusion.prompt_upsampler.video2world_prompt_upsampler_inference import (
-    run_chat_completion as run_chat_completion_vlm,
-)
-from cosmos_predict1.diffusion.training.utils.inference_long_video import (
-    generate_video_from_batch_with_loop,
-    switch_config_for_inference,
-)
 from cosmos_predict1.diffusion.utils.dataset_utils import Resize_Preprocess, ToTensorVideo
 from cosmos_predict1.utils import distributed, log
 from cosmos_predict1.utils.base_world_generation_pipeline import BaseWorldGenerationPipeline
@@ -184,6 +163,7 @@ class DiffusionText2WorldGenerationPipeline(BaseWorldGenerationPipeline):
             self._load_prompt_upsampler_model()
 
     def _load_prompt_upsampler_model(self):
+        from cosmos_predict1.diffusion.prompt_upsampler.text2world_prompt_upsampler_inference import create_prompt_upsampler
         self.prompt_upsampler = create_prompt_upsampler(
             checkpoint_dir=os.path.join(self.checkpoint_dir, self.prompt_upsampler_dir),
         )
@@ -229,6 +209,7 @@ class DiffusionText2WorldGenerationPipeline(BaseWorldGenerationPipeline):
         Returns:
             str: Enhanced version of the input prompt with more descriptive details
         """
+        from cosmos_predict1.diffusion.prompt_upsampler.text2world_prompt_upsampler_inference import run_chat_completion
         upsampled_prompt = run_chat_completion(self.prompt_upsampler, prompt)
         log.info(f"Upsampled prompt: {upsampled_prompt}")
         return upsampled_prompt
@@ -511,6 +492,7 @@ class DiffusionVideo2WorldGenerationPipeline(DiffusionText2WorldGenerationPipeli
         Returns:
             str: Enhanced prompt incorporating visual details from the image
         """
+        from cosmos_predict1.diffusion.prompt_upsampler.video2world_prompt_upsampler_inference import prepare_dialog, run_chat_completion as run_chat_completion_vlm
         dialog = prepare_dialog(image_or_video_path)
         upsampled_prompt = run_chat_completion_vlm(
             self.prompt_upsampler, dialog, max_gen_len=400, temperature=0.01, top_p=0.9, logprobs=False
@@ -519,11 +501,13 @@ class DiffusionVideo2WorldGenerationPipeline(DiffusionText2WorldGenerationPipeli
         return upsampled_prompt
 
     def _load_prompt_upsampler_model(self):
+        from cosmos_predict1.diffusion.prompt_upsampler.video2world_prompt_upsampler_inference import create_vlm_prompt_upsampler
         self.prompt_upsampler = create_vlm_prompt_upsampler(
             checkpoint_dir=os.path.join(self.checkpoint_dir, self.prompt_upsampler_dir),
         )
 
     def _load_model(self):
+        from cosmos_predict1.diffusion.model.model_v2w import DiffusionV2WModel
         self.model = load_model_by_config(
             config_job_name=self.model_name,
             config_file="cosmos_predict1/diffusion/config/config.py",
@@ -777,6 +761,7 @@ class DiffusionVideo2WorldActionGenerationPipeline(DiffusionVideo2WorldGeneratio
         )
 
     def _load_model(self):
+        from cosmos_predict1.diffusion.model.model_v2w_action import DiffusionActionV2WModel
         self.model = load_model_by_config(
             config_job_name=self.model_name,
             config_file="cosmos_predict1/diffusion/config/config.py",
@@ -862,6 +847,7 @@ class DiffusionVideo2WorldActionGenerationPipeline(DiffusionVideo2WorldGeneratio
         # Generate video
         log.info("Run generation")
         for action_t in actions:
+            from cosmos_predict1.diffusion.training.utils.inference_long_video import switch_config_for_inference
             with switch_config_for_inference(self.model):
                 action_t_tensor = torch.tensor(action_t)[None, None, ...].bfloat16().cuda()
 
@@ -881,6 +867,7 @@ class DiffusionVideo2WorldActionGenerationPipeline(DiffusionVideo2WorldGeneratio
                 paddings = torch.zeros(B, C, 0, H, W, dtype=torch.bfloat16).cuda()
                 condition_latent = torch.cat([condition_latent, paddings], dim=2)
 
+                from cosmos_predict1.diffusion.training.utils.inference_long_video import generate_video_from_batch_with_loop
                 video_np_THWC_v1, _, _ = generate_video_from_batch_with_loop(
                     model=self.model,
                     data_batch=raw_video_batch,
@@ -993,6 +980,7 @@ class DiffusionText2WorldMultiviewGenerationPipeline(DiffusionText2WorldGenerati
         )
 
     def _load_model(self):
+        from cosmos_predict1.diffusion.model.model_t2w_multiview import DiffusionMultiviewT2WModel
         self.model = load_model_by_config(
             config_job_name=self.model_name,
             config_file="cosmos_predict1/diffusion/config/config.py",
@@ -1180,6 +1168,7 @@ class DiffusionVideo2WorldMultiviewGenerationPipeline(DiffusionText2WorldMultivi
         )
 
     def _load_model(self):
+        from cosmos_predict1.diffusion.model.model_v2w_multiview import DiffusionMultiviewV2WModel
         self.model = load_model_by_config(
             config_job_name=self.model_name,
             config_file="cosmos_predict1/diffusion/config/config.py",
@@ -1426,6 +1415,7 @@ class DiffusionWorldInterpolatorGenerationPipeline(DiffusionVideo2WorldGeneratio
         Returns:
             str: Enhanced prompt incorporating visual details from the image
         """
+        from cosmos_predict1.diffusion.prompt_upsampler.video2world_prompt_upsampler_inference import prepare_dialog, run_chat_completion as run_chat_completion_vlm
         dialog = prepare_dialog(image_or_video_path)
         upsampled_prompt = run_chat_completion_vlm(
             self.prompt_upsampler, dialog, max_gen_len=400, temperature=0.01, top_p=0.9, logprobs=False
@@ -1434,11 +1424,13 @@ class DiffusionWorldInterpolatorGenerationPipeline(DiffusionVideo2WorldGeneratio
         return upsampled_prompt
 
     def _load_prompt_upsampler_model(self):
+        from cosmos_predict1.diffusion.prompt_upsampler.video2world_prompt_upsampler_inference import create_vlm_prompt_upsampler
         self.prompt_upsampler = create_vlm_prompt_upsampler(
             checkpoint_dir=os.path.join(self.checkpoint_dir, self.prompt_upsampler_dir),
         )
 
     def _load_model(self):
+        from cosmos_predict1.diffusion.model.model_world_interpolator import DiffusionWorldInterpolatorWModel
         self.model = load_model_by_config(
             config_job_name=self.model_name,
             config_file="cosmos_predict1/diffusion/config/config.py",
@@ -1477,6 +1469,7 @@ class DiffusionWorldInterpolatorGenerationPipeline(DiffusionVideo2WorldGeneratio
         Returns:
             np.ndarray: Generated video frames in shape (T, H, W, C).
         """
+        from cosmos_predict1.diffusion.training.utils.inference_long_video import generate_video_from_batch_with_loop
         video_np_THWC, _, _ = generate_video_from_batch_with_loop(
             model=self.model,
             data_batch=raw_data_batch,
@@ -1695,6 +1688,7 @@ class DiffusionWorldInterpolatorGenerationPipeline(DiffusionVideo2WorldGeneratio
 
 class DiffusionViewExtendMultiviewGenerationPipeline(DiffusionVideo2WorldMultiviewGenerationPipeline):
     def _load_model(self):
+        from cosmos_predict1.diffusion.model.model_view_extend_multiview import DiffusionMultiviewViewExtendModel
         self.model = load_model_by_config(
             config_job_name=self.model_name,
             config_file="cosmos_predict1/diffusion/config/config.py",

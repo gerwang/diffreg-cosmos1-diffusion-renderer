@@ -21,6 +21,7 @@ from cosmos_predict1.diffusion.config.base.model import DiffusionRendererConfig
 from cosmos_predict1.diffusion.config.registry import register_configs
 from cosmos_predict1.utils import config
 from cosmos_predict1.utils.config_helper import import_all_modules_from_package
+from cosmos_predict1.utils.native_inference import NATIVE_INFERENCE
 
 
 @attrs.define(slots=False)
@@ -53,5 +54,10 @@ def make_config():
 
     # experiment config are defined in the experiment folder
     # call import_all_modules_from_package to register them
-    import_all_modules_from_package("cosmos_predict1.diffusion.config.inference", reload=True)
+    if NATIVE_INFERENCE:
+        import importlib
+        importlib.reload(importlib.import_module(
+            "cosmos_predict1.diffusion.config.inference.cosmos-1-diffusion-renderer"))
+    else:
+        import_all_modules_from_package("cosmos_predict1.diffusion.config.inference", reload=True)
     return c

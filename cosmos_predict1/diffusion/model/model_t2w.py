@@ -15,7 +15,7 @@
 
 import torch
 from diffusers import EDMEulerScheduler
-from megatron.core import parallel_state
+from cosmos_predict1.utils.native_inference import parallel_state
 from torch import Tensor
 
 from cosmos_predict1.diffusion.conditioner import BaseVideoCondition
@@ -24,7 +24,6 @@ from cosmos_predict1.diffusion.module.blocks import FourierFeatures
 from cosmos_predict1.diffusion.module.parallel import cat_outputs_cp, split_inputs_cp
 from cosmos_predict1.diffusion.module.pretrained_vae import BaseVAE
 from cosmos_predict1.diffusion.training.utils.layer_control.peft_control_config_parser import LayerControlConfigParser
-from cosmos_predict1.diffusion.training.utils.peft.peft import add_lora_layers, setup_lora_requires_grad
 from cosmos_predict1.utils import log, misc
 from cosmos_predict1.utils.lazy_config import instantiate as lazy_instantiate
 
@@ -88,6 +87,7 @@ class DiffusionT2WModel(torch.nn.Module):
         """Initialize the core model components including network, conditioner and logvar."""
         self.model = self.build_model()
         if self.config.peft_control and self.config.peft_control.enabled:
+            from cosmos_predict1.diffusion.training.utils.peft.peft import add_lora_layers, setup_lora_requires_grad
             log.info("Setting up LoRA layers")
             peft_control_config_parser = LayerControlConfigParser(config=self.config.peft_control)
             peft_control_config = peft_control_config_parser.parse()
@@ -96,7 +96,14 @@ class DiffusionT2WModel(torch.nn.Module):
             self.model.requires_grad_(False)
             if num_lora_params == 0:
                 raise ValueError("No LoRA parameters found. Please check the model configuration.")
-        self.model = self.model.to(memory_format=memory_format, **self.tensor_kwargs)
+        from cosmos_predict1.utils.native_inference import sequential_cpu_offload_enabled, mmap_cpu_offload_enabled
+        if mmap_cpu_offload_enabled():
+            # The loader will assign file-backed checkpoint tensors directly.
+            return
+        placement = dict(self.tensor_kwargs)
+        if sequential_cpu_offload_enabled():
+            placement["device"] = "cpu"
+        self.model = self.model.to(memory_format=memory_format, **placement)
 
     def build_model(self) -> torch.nn.ModuleDict:
         """Construct the model's neural network components.

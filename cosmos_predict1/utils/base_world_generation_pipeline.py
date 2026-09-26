@@ -21,8 +21,6 @@ from typing import Any
 import numpy as np
 import torch
 
-from cosmos_predict1.auxiliary.guardrail.common import presets as guardrail_presets
-from cosmos_predict1.auxiliary.t5_text_encoder import CosmosT5TextEncoder
 
 
 class BaseWorldGenerationPipeline(ABC):
@@ -121,6 +119,7 @@ class BaseWorldGenerationPipeline(ABC):
         Returns:
             Loaded T5 text encoder model instance
         """
+        from cosmos_predict1.auxiliary.t5_text_encoder import CosmosT5TextEncoder
         self.text_encoder = CosmosT5TextEncoder(cache_dir=os.path.join(self.checkpoint_dir, "google-t5/t5-11b"))
 
     def _load_text_guardrail(self):
@@ -129,6 +128,7 @@ class BaseWorldGenerationPipeline(ABC):
         Initializes models used for checking input prompts against safety policies.
         Models are loaded from the specified guardrail directory.
         """
+        from cosmos_predict1.auxiliary.guardrail.common import presets as guardrail_presets
         self.text_guardrail = guardrail_presets.create_text_guardrail_runner(checkpoint_dir=self.checkpoint_dir)
 
     def _load_video_guardrail(self):
@@ -137,6 +137,7 @@ class BaseWorldGenerationPipeline(ABC):
         Initializes models used for validating generated video content against
         safety policies. Models are loaded from the specified guardrail directory.
         """
+        from cosmos_predict1.auxiliary.guardrail.common import presets as guardrail_presets
         self.video_guardrail = guardrail_presets.create_video_guardrail_runner(checkpoint_dir=self.checkpoint_dir)
 
     def _offload_network(self):
@@ -221,6 +222,7 @@ class BaseWorldGenerationPipeline(ABC):
         Returns:
             bool: True if prompt passes all safety checks, False otherwise
         """
+        from cosmos_predict1.auxiliary.guardrail.common import presets as guardrail_presets
         return guardrail_presets.run_text_guardrail(prompt, self.text_guardrail)
 
     def _run_guardrail_on_prompt_with_offload(self, prompt: str) -> bool:
@@ -255,6 +257,7 @@ class BaseWorldGenerationPipeline(ABC):
         Returns:
             np.ndarray: Processed video if safe, None if unsafe
         """
+        from cosmos_predict1.auxiliary.guardrail.common import presets as guardrail_presets
         return guardrail_presets.run_video_guardrail(video, self.video_guardrail)
 
     def _run_guardrail_on_video_with_offload(self, video: np.ndarray) -> np.ndarray | None:
